@@ -1,0 +1,108 @@
+# context-checkpoint
+
+A small Claude Code plugin. When a session's context grows past a threshold (120k tokens by default), Claude stops at a safe point, writes an in-repo `HANDOFF.md`, and tells you whether to `/clear`, `/compact`, or keep going. You decide; nothing is cleared automatically.
+
+```
+ you work ──► context passes 120k ──► hook fires once
+                                        │
+                                        ▼
+                     Claude finishes the current small step
+                     rewrites HANDOFF.md (goal, done, decisions,
+                     failed approaches, next steps, open questions)
+                                        │
+                                        ▼
+               "Suggest: /clear now, because ...  After clearing,
+                type: read HANDOFF.md and continue"
+                                        │
+               you type /clear ──► new session: the hook reminds
+                                   Claude that HANDOFF.md exists
+```
+
+## Why
+
+Context is not something you usually run out of any more: current models have large windows and auto-compact near 400k tokens. The reasons to checkpoint earlier are **cost and focus**:
+
+- Every message re-sends the whole context. A focused 30k-token session is cheaper per turn than a 300k one.
+- Answers get worse as the context fills with stale tool output ("context rot").
+- `/clear` is free. A long `/compact` is itself a large request, more so after the prompt cache has expired.
+
+The plugin makes the cheap option easy: the state lives in a file in your repo, so a fresh session can pick up the work.
+
+## Install
+
+Requires **Node.js 18+ on your PATH** (Claude Code does not bundle Node). Works on macOS, Linux, and Windows (the hook runs `node` directly, with no shell, so Git Bash vs PowerShell does not matter).
+
+```bash
+claude plugin marketplace add Yv4cs/context-checkpoint
+claude plugin install context-checkpoint@context-checkpoint
+```
+
+Third-party marketplaces do not auto-update by default. Run `claude plugin update context-checkpoint` to get new versions.
+
+**If you used an earlier copy of this hook in your `settings.json` / `settings.local.json`, remove those hook entries.** Plugin hooks are not de-duplicated against settings hooks, so you would get two checkpoints.
+
+## Use
+
+Nothing to do: the hook watches every prompt and tool call. You can also run the skill yourself at any time:
+
+```
+/context-checkpoint:checkpoint
+```
+
+## Settings
+
+Claude Code asks for these on install. Change them later in `/config` or with `claude plugin configure context-checkpoint`.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `threshold_tokens` | `120000` | Fire once the context reaches this many tokens. |
+| `threshold_percent` | `0` | If above 0, fire at this percent of the auto-compact window instead (see below). |
+| `handoff_path` | `HANDOFF.md` | Handoff file, relative to the project root. |
+
+The checkpoint fires **once**. It re-arms only after the context drops below 60% of the threshold (after `/clear` or `/compact`), so it can fire again in the next long stretch.
+
+**Auto-compact window** (used for the percentage in the notice and by `threshold_percent`): `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, then `autoCompactWindow` / `modelSettings.<model>.autoCompactWindow` in your settings files, then 200k for older 200k-window models or `CLAUDE_CODE_DISABLE_1M_CONTEXT`, otherwise 400k. It is a best guess; the absolute `threshold_tokens` default does not depend on it.
+
+## What the handoff contains
+
+The skill rewrites (does not append to) the handoff file, under ~80 lines:
+
+- timestamp and a reminder to re-check live state (branch, running jobs) before acting;
+- goal, what was done (verified vs not), **decisions taken**, **failed approaches / unresolved bugs**;
+- exact next steps, open questions, commands to resume;
+- references by path, commit, or URL instead of pasted content.
+
+It never writes secrets into the file. Commit it or add it to `.gitignore`; your choice.
+
+## Limits (read before installing)
+
+- **How it measures the context:** hooks get no context-size field from Claude Code. The hook reads the token usage of the last main-thread assistant message from the session transcript file. That file format is **not documented** and may change. If parsing fails, the hook stays silent; it never blocks your session.
+- The reading lags by one response: it is the size sent with the previous model call.
+- Subagent activity is ignored (both subagent hook events and subagent transcript entries).
+- Claude cannot run `/clear` or `/compact` itself. You type the command.
+- State (one tiny JSON file per session) lives in the plugin's data directory (`~/.claude/plugins/data/...`) and is pruned after 7 days.
+
+## How it compares
+
+| | This plugin | Status-line HUDs (claude-hud, ccstatusline) | Manual handoff skills | Auto-handoff mods |
+|---|---|---|---|---|
+| Shows context size | in a one-time notice | always | no | yes |
+| Prompts you to act | yes, early | no | no | acts for you |
+| Handoff written to | your repo | none | temp dir / varies | Claude's state dir |
+| Who clears | you | you | you | the mod |
+
+If you want fully automatic clearing, use a mod-based tool instead. If you want a status-line gauge, this plugin works alongside one.
+
+## Development
+
+```bash
+node --test                          # hook unit tests, no dependencies
+claude plugin validate --strict .    # manifest, hooks, skill checks
+claude --plugin-dir .                # try it in a session without installing
+```
+
+Layout: `.claude-plugin/` (manifest + marketplace), `hooks/hooks.json`, `scripts/checkpoint.mjs` (the hook), `skills/checkpoint/SKILL.md`, `tests/`. Design notes and sources: [`docs/packaging-research.md`](docs/packaging-research.md).
+
+## License
+
+MIT

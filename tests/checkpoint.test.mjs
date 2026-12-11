@@ -1,0 +1,208 @@
+// Run: node --test tests/
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, readdirSync, utimesSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+import { compactWindow, handle, isLegacy200k, lastUsage, readConfig, SKILL } from "../scripts/checkpoint.mjs";
+
+const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "..", "scripts", "checkpoint.mjs");
+
+function sandbox() {
+  const root = mkdtempSync(join(tmpdir(), "cc-test-"));
+  const project = join(root, "project");
+  const data = join(root, "data");
+  mkdirSync(project);
+  return { root, project, data, transcript: join(root, "t.jsonl") };
+}
+
+function assistant(tokens, extra = {}) {
+  return JSON.stringify({
+    type: "assistant",
+    message: { model: "claude-opus-5-5", usage: { input_tokens: 10, cache_read_input_tokens: tokens - 10,
+      cache_creation_input_tokens: 0 } },
+    ...extra,
+  }) + "\n";
+}
+
+// Isolated env: no user settings leak into the window detection.
+function envFor(sb, extra = {}) {
+  return { CLAUDE_PROJECT_DIR: sb.project, CLAUDE_CONFIG_DIR: join(sb.root, "cfg"), ...extra };
+}
+
+function event(sb, name = "UserPromptSubmit", extra = {}) {
+  return { hook_event_name: name, session_id: "s1", transcript_path: sb.transcript, cwd: sb.project, ...extra };
+}
+
+const run = (sb, data, env = {}) => handle(data, { env: envFor(sb, env), argv: ["node", "x", "--data", sb.data] });
+
+test("below the threshold: silent", () => {
+  const sb = sandbox();
+  writeFileSync(sb.transcript, assistant(50_000));
+  assert.equal(run(sb, event(sb)), null);
+});
+
+test("past the threshold: fires once, names the namespaced skill, then stays quiet", () => {
+  const sb = sandbox();
+  writeFileSync(sb.transcript, assistant(130_000));
+  const out = run(sb, event(sb));
+  assert.ok(out);
+  assert.equal(out.hookSpecificOutput.hookEventName, "UserPromptSubmit");
+  assert.match(out.hookSpecificOutput.additionalContext, /CONTEXT CHECKPOINT/);
+  assert.ok(out.hookSpecificOutput.additionalContext.includes(SKILL));
+  assert.match(out.systemMessage, /130k tokens/);
+  appendFileSync(sb.transcript, assistant(140_000));
+  assert.equal(run(sb, event(sb, "PostToolUse")), null);
+});
+
+test("re-arms only after a real drop (below 60% of the threshold)", () => {
+  const sb = sandbox();
+  writeFileSync(sb.transcript, assistant(130_000));
+  assert.ok(run(sb, event(sb)));
+  appendFileSync(sb.transcript, assistant(100_000));   // small dip: still disarmed
+  assert.equal(run(sb, event(sb)), null);
+  appendFileSync(sb.transcript, assistant(125_000));
+  assert.equal(run(sb, event(sb)), null);
+  appendFileSync(sb.transcript, assistant(20_000));    // after /compact: re-arm
+  assert.equal(run(sb, event(sb)), null);
+  appendFileSync(sb.transcript, assistant(121_000));
+  assert.ok(run(sb, event(sb)));
+});
+
+test("subagent events are ignored and do not use up the checkpoint", () => {
+  const sb = sandbox();
+  writeFileSync(sb.transcript, assistant(130_000));
+  assert.equal(run(sb, event(sb, "PostToolUse", { agent_id: "a1", agent_type: "Explore" })), null);
+  assert.ok(run(sb, event(sb)));
+});
+
+test("sidechain (subagent) messages in the transcript are skipped", () => {
+  const sb = sandbox();
+  writeFileSync(sb.transcript, assistant(30_000) + assistant(500_000, { isSidechain: true }));
+  assert.equal(lastUsage(sb.transcript).tokens, 30_000);
+});
+
+test("zero usage after /compact means unknown, not a fall-back to older messages", () => {
+  const sb = sandbox();
+  const zero = JSON.stringify({ type: "assistant", message: { model: "<synthetic>",
+    usage: { input_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } }) + "\n";
+  writeFileSync(sb.transcript, assistant(300_000) + zero);
+  assert.equal(lastUsage(sb.transcript), null);
+});
+
+test("missing, empty, or corrupt transcripts: silent", () => {
+  const sb = sandbox();
+  assert.equal(run(sb, event(sb)), null);                         // missing
+  writeFileSync(sb.transcript, "");
+  assert.equal(run(sb, event(sb)), null);                         // empty
+  writeFileSync(sb.transcript, "{not json\n\u0000\u0001garbage\n{\"type\":\"user\"}\n");
+  assert.equal(run(sb, event(sb)), null);                         // corrupt
+});
+
+test("threshold_tokens from userConfig", () => {
+  const sb = sandbox();
+  writeFileSync(sb.transcript, assistant(60_000));
+  assert.ok(run(sb, event(sb), { CLAUDE_PLUGIN_OPTION_THRESHOLD_TOKENS: "50000" }));
+});
+
+test("threshold_percent uses the detected window", () => {
+  const sb = sandbox();
+  writeFileSync(sb.transcript, assistant(90_000));
+  // 20% of 400k = 80k -> fires
+  assert.ok(run(sb, event(sb), { CLAUDE_PLUGIN_OPTION_THRESHOLD_PERCENT: "20" }));
+  const sb2 = sandbox();
+  writeFileSync(sb2.transcript, assistant(90_000));
+  // 20% of a 1M auto-compact window = 200k -> silent
+  assert.equal(run(sb2, event(sb2), { CLAUDE_PLUGIN_OPTION_THRESHOLD_PERCENT: "20",
+    CLAUDE_CODE_AUTO_COMPACT_WINDOW: "1000000" }), null);
+});
+
+test("bad config values fall back to defaults", () => {
+  const cfg = readConfig({ CLAUDE_PLUGIN_OPTION_THRESHOLD_TOKENS: "abc", CLAUDE_PLUGIN_OPTION_THRESHOLD_PERCENT: "-5",
+    CLAUDE_PLUGIN_OPTION_HANDOFF_PATH: "  " });
+  assert.deepEqual(cfg, { thresholdTokens: 120_000, thresholdPercent: 0, handoffPath: "HANDOFF.md" });
+});
+
+test("window detection: env > settings > 200K switches > 400K", () => {
+  const sb = sandbox();
+  const env = envFor(sb);
+  assert.equal(compactWindow("claude-opus-5-5", env), 400_000);
+  assert.equal(compactWindow("claude-sonnet-4-6", env), 200_000);
+  assert.equal(compactWindow("claude-opus-5-5", { ...env, CLAUDE_CODE_DISABLE_1M_CONTEXT: "1" }), 200_000);
+  mkdirSync(join(sb.project, ".claude"));
+  writeFileSync(join(sb.project, ".claude", "settings.json"), JSON.stringify({ autoCompactWindow: 180_000 }));
+  assert.equal(compactWindow("claude-opus-5-5", env), 180_000);
+  writeFileSync(join(sb.project, ".claude", "settings.local.json"),
+    JSON.stringify({ modelSettings: { "claude-opus-5-5": { autoCompactWindow: 250_000 } } }));
+  assert.equal(compactWindow("claude-opus-5-5", env), 250_000);
+  // "auto" (a valid setting value) is not a number: fall through to the default
+  writeFileSync(join(sb.project, ".claude", "settings.local.json"),
+    JSON.stringify({ modelSettings: { "claude-opus-5-5": { autoCompactWindow: "auto" } } }));
+  assert.equal(compactWindow("claude-opus-5-5", env), 180_000);
+  writeFileSync(join(sb.project, ".claude", "settings.local.json"),
+    JSON.stringify({ modelSettings: { "claude-opus-5-5": { autoCompactWindow: 250_000 } } }));
+  assert.equal(compactWindow("claude-opus-5-5", { ...env, CLAUDE_CODE_AUTO_COMPACT_WINDOW: "300000" }), 300_000);
+  // capped at the model's window
+  assert.equal(compactWindow("claude-sonnet-4-6", { ...env, CLAUDE_CODE_AUTO_COMPACT_WINDOW: "900000" }), 200_000);
+});
+
+test("legacy 200K model detection", () => {
+  for (const m of ["claude-sonnet-4-6", "claude-opus-4-6", "claude-sonnet-4-5-20250929", "claude-opus-4-1-20250805",
+    "claude-sonnet-4-20250514", "claude-haiku-4-5", "claude-3-7-sonnet-20250219"]) assert.ok(isLegacy200k(m), m);
+  for (const m of ["claude-opus-4-7", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2",
+    "claude-opus-4-6[1m]", "", undefined]) assert.ok(!isLegacy200k(m), String(m));
+});
+
+test("SessionStart after /clear or /compact: points to the handoff only if it exists", () => {
+  const sb = sandbox();
+  assert.equal(run(sb, event(sb, "SessionStart", { source: "clear" })), null);
+  writeFileSync(join(sb.project, "HANDOFF.md"), "# Handoff\n");
+  const clear = run(sb, event(sb, "SessionStart", { source: "clear" }));
+  assert.match(clear.hookSpecificOutput.additionalContext, /after \/clear.*HANDOFF\.md/);
+  const compact = run(sb, event(sb, "SessionStart", { source: "compact" }));
+  assert.match(compact.hookSpecificOutput.additionalContext, /compacted/);
+  assert.equal(run(sb, event(sb, "SessionStart", { source: "startup" })), null);
+});
+
+test("custom handoff_path is used in messages and existence checks", () => {
+  const sb = sandbox();
+  mkdirSync(join(sb.project, "docs"));
+  writeFileSync(join(sb.project, "docs", "STATE.md"), "x");
+  const env = { CLAUDE_PLUGIN_OPTION_HANDOFF_PATH: "docs/STATE.md" };
+  assert.match(run(sb, event(sb, "SessionStart", { source: "clear" }), env).hookSpecificOutput.additionalContext,
+    /docs\/STATE\.md/);
+  writeFileSync(sb.transcript, assistant(130_000));
+  assert.match(run(sb, event(sb), env).hookSpecificOutput.additionalContext, /docs\/STATE\.md/);
+});
+
+test("state files older than 7 days are pruned", () => {
+  const sb = sandbox();
+  mkdirSync(sb.data);
+  const old = join(sb.data, "old-session.json");
+  writeFileSync(old, "{}");
+  const t = (Date.now() - 8 * 24 * 3600 * 1000) / 1000;
+  utimesSync(old, t, t);
+  writeFileSync(sb.transcript, assistant(10_000));
+  run(sb, event(sb));
+  assert.deepEqual(readdirSync(sb.data), ["s1.json"]);
+});
+
+test("end to end: the script reads stdin, prints JSON, survives bad input, ignores unsubstituted ${...}", () => {
+  const sb = sandbox();
+  writeFileSync(sb.transcript, assistant(130_000));
+  const exec = (input, args = ["--data", sb.data]) => spawnSync(process.execPath, [SCRIPT, ...args],
+    { input, env: { ...process.env, ...envFor(sb) }, encoding: "utf8" });
+  const ok = exec(JSON.stringify(event(sb)));
+  assert.equal(ok.status, 0);
+  assert.ok(JSON.parse(ok.stdout).hookSpecificOutput);
+  const bad = exec("not json");
+  assert.equal(bad.status, 0);
+  assert.equal(bad.stdout, "");
+  // The fallback dir is the shared OS temp dir: use a fresh session id so earlier runs don't interfere.
+  const literal = exec(JSON.stringify(event(sb, "UserPromptSubmit", { session_id: `e2e-${process.pid}-${Date.now()}` })),
+    ["--data", "${CLAUDE_PLUGIN_DATA}"]);
+  assert.equal(literal.status, 0);
+  assert.ok(JSON.parse(literal.stdout).hookSpecificOutput);   // fell back to the temp dir
+});

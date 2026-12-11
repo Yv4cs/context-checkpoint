@@ -1,0 +1,28 @@
+{
+  "description": "Measure the context on each prompt and tool call; fire the checkpoint skill once past the threshold. After /compact or /clear, point back to the handoff file.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "compact|clear",
+        "hooks": [
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/checkpoint.mjs", "--data", "${CLAUDE_PLUGIN_DATA}"], "timeout": 10 }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/checkpoint.mjs", "--data", "${CLAUDE_PLUGIN_DATA}"], "timeout": 10 }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/checkpoint.mjs", "--data", "${CLAUDE_PLUGIN_DATA}"], "timeout": 10 }
+        ]
+      }
+    ]
+  }
+}

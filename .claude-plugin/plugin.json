@@ -1,0 +1,47 @@
+{
+  "name": "context-checkpoint",
+  "displayName": "Context Checkpoint",
+  "version": "0.1.0",
+  "description": "Early, human-in-the-loop context checkpoint: when a session grows past a token threshold, Claude writes an in-repo HANDOFF.md and advises /clear, /compact, or wait.",
+  "author": {
+    "name": "Yv4cs"
+  },
+  "homepage": "https://github.com/Yv4cs/context-checkpoint",
+  "repository": "https://github.com/Yv4cs/context-checkpoint",
+  "license": "MIT",
+  "keywords": [
+    "context",
+    "handoff",
+    "compact",
+    "clear",
+    "tokens",
+    "session"
+  ],
+  "network": {
+    "hosts": []
+  },
+  "userConfig": {
+    "threshold_tokens": {
+      "type": "number",
+      "title": "Checkpoint threshold (tokens)",
+      "description": "Fire the checkpoint once the context reaches this many tokens. Ignored when threshold_percent is above 0.",
+      "default": 120000,
+      "min": 10000,
+      "max": 1000000
+    },
+    "threshold_percent": {
+      "type": "number",
+      "title": "Checkpoint threshold (% of the auto-compact window)",
+      "description": "0 = use threshold_tokens. Otherwise fire at this percent of the detected auto-compact window.",
+      "default": 0,
+      "min": 0,
+      "max": 95
+    },
+    "handoff_path": {
+      "type": "string",
+      "title": "Handoff file",
+      "description": "Path of the handoff file, relative to the project root.",
+      "default": "HANDOFF.md"
+    }
+  }
+}

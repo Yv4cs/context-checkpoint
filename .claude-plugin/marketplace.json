@@ -1,0 +1,14 @@
+{
+  "name": "context-checkpoint",
+  "description": "context-checkpoint: an early, human-in-the-loop context checkpoint plugin for Claude Code.",
+  "owner": {
+    "name": "Yv4cs"
+  },
+  "plugins": [
+    {
+      "name": "context-checkpoint",
+      "source": "./",
+      "description": "Early, human-in-the-loop context checkpoint with an in-repo HANDOFF.md."
+    }
+  ]
+}
