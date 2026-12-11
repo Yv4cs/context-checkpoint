@@ -43,11 +43,19 @@ Third-party marketplaces do not auto-update by default. Run `claude plugin updat
 
 ## Use
 
-Nothing to do: the hook watches every prompt and tool call. You can also run the skill yourself at any time:
+Nothing to do: the hook checks the context on every prompt and after each batch of tool calls. You can also run the skill yourself at any time:
 
 ```
 /context-checkpoint:checkpoint
 ```
+
+## What else it does
+
+- **Steers compaction.** Before any `/compact` or auto-compact, a `PreCompact` hook asks the summary to keep the goal, decisions, failed approaches, next steps, open questions, and paths/commands/IDs, and to drop redundant tool output.
+- **Restores the task after compaction.** Right after a compaction, it injects the `## Current task` section of the handoff file (capped at 4,000 characters), so Claude does not need an extra file read.
+- **After `/clear` it only points to the file** (~60 tokens). The next task may be unrelated, so it does not pay ~1k tokens for a section you may not need.
+
+All of this happens only in projects that have the handoff file, except the compaction instructions, which help any session.
 
 ## Settings
 
@@ -74,6 +82,10 @@ The skill rewrites (does not append to) the handoff file, under ~80 lines:
 
 It never writes secrets into the file. Commit it or add it to `.gitignore`; your choice.
 
+## Evidence
+
+A small eval suite (`evals/`) compares runs with and without the plugin on Haiku 5.5. With the plugin, 6/6 runs passed; without it, 2/6 (the must-not-trigger case passes either way). Only 2 runs per arm: details and caveats in [`evals/RESULTS.md`](evals/RESULTS.md).
+
 ## Limits (read before installing)
 
 - **How it measures the context:** hooks get no context-size field from Claude Code. The hook reads the token usage of the last main-thread assistant message from the session transcript file. That file format is **not documented** and may change. If parsing fails, the hook stays silent; it never blocks your session.
@@ -97,11 +109,12 @@ If you want fully automatic clearing, use a mod-based tool instead. If you want 
 
 ```bash
 node --test                          # hook unit tests, no dependencies
+claude plugin eval . --model haiku --allow-tools Write Edit --max-cost-usd 1 --no-publish   # behaviour evals (paid)
 claude plugin validate --strict .    # manifest, hooks, skill checks
 claude --plugin-dir .                # try it in a session without installing
 ```
 
-Layout: `.claude-plugin/` (manifest + marketplace), `hooks/hooks.json`, `scripts/checkpoint.mjs` (the hook), `skills/checkpoint/SKILL.md`, `tests/`. Design notes and sources: [`docs/packaging-research.md`](docs/packaging-research.md).
+Layout: `.claude-plugin/` (manifest + marketplace), `hooks/hooks.json`, `scripts/checkpoint.mjs` (the hook), `skills/checkpoint/SKILL.md`, `tests/`, `evals/`. Design notes and sources: [`docs/packaging-research.md`](docs/packaging-research.md).
 
 ## License
 

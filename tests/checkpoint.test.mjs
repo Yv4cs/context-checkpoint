@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { compactWindow, handle, isLegacy200k, lastUsage, readConfig, SKILL } from "../scripts/checkpoint.mjs";
+import { compactWindow, currentTaskSection, handle, isLegacy200k, lastUsage, readConfig, SKILL }
+  from "../scripts/checkpoint.mjs";
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "..", "scripts", "checkpoint.mjs");
 
@@ -155,15 +156,55 @@ test("legacy 200K model detection", () => {
     "claude-opus-4-6[1m]", "", undefined]) assert.ok(!isLegacy200k(m), String(m));
 });
 
-test("SessionStart after /clear or /compact: points to the handoff only if it exists", () => {
+const HANDOFF = "# Handoff\n\n## Status\nold table\n\n## Current task\n- **Goal:** ship v2\n- **Next steps:** run tests\n"
+  + "### Details\nsub-heading stays\n\n## Blockers\nnot included\n";
+
+test("SessionStart after /clear: pointer only, and only if the handoff exists", () => {
   const sb = sandbox();
   assert.equal(run(sb, event(sb, "SessionStart", { source: "clear" })), null);
-  writeFileSync(join(sb.project, "HANDOFF.md"), "# Handoff\n");
-  const clear = run(sb, event(sb, "SessionStart", { source: "clear" }));
-  assert.match(clear.hookSpecificOutput.additionalContext, /after \/clear.*HANDOFF\.md/);
-  const compact = run(sb, event(sb, "SessionStart", { source: "compact" }));
-  assert.match(compact.hookSpecificOutput.additionalContext, /compacted/);
+  writeFileSync(join(sb.project, "HANDOFF.md"), HANDOFF);
+  const clear = run(sb, event(sb, "SessionStart", { source: "clear" })).hookSpecificOutput.additionalContext;
+  assert.match(clear, /after \/clear.*HANDOFF\.md/);
+  assert.doesNotMatch(clear, /ship v2/);                       // new topics should not pay for the section
   assert.equal(run(sb, event(sb, "SessionStart", { source: "startup" })), null);
+});
+
+test("SessionStart after /compact: injects the 'Current task' section", () => {
+  const sb = sandbox();
+  writeFileSync(join(sb.project, "HANDOFF.md"), HANDOFF);
+  const ctx = run(sb, event(sb, "SessionStart", { source: "compact" })).hookSpecificOutput.additionalContext;
+  assert.match(ctx, /compacted/);
+  assert.match(ctx, /ship v2/);
+  assert.match(ctx, /sub-heading stays/);
+  assert.doesNotMatch(ctx, /old table|not included/);
+  writeFileSync(join(sb.project, "HANDOFF.md"), "# Handoff\nno sections here\n");   // no section: pointer
+  const ptr = run(sb, event(sb, "SessionStart", { source: "compact" })).hookSpecificOutput.additionalContext;
+  assert.match(ptr, /read it before continuing/);
+});
+
+test("currentTaskSection truncates long sections and matches headings loosely", () => {
+  const out = currentTaskSection("## Current task\n" + "x".repeat(10_000), 100);
+  assert.ok(out.length < 200);
+  assert.match(out, /truncated/);
+  assert.equal(currentTaskSection("## current TASK (2026-12-11)\nok").split("\n")[1], "ok");
+  assert.equal(currentTaskSection("# Handoff\nnothing"), null);
+});
+
+test("PreCompact prints plain-text compaction instructions", () => {
+  const sb = sandbox();
+  const plain = run(sb, event(sb, "PreCompact", { trigger: "auto" }));
+  assert.equal(typeof plain, "string");
+  assert.match(plain, /decisions taken/);
+  assert.doesNotMatch(plain, /HANDOFF/);
+  writeFileSync(join(sb.project, "HANDOFF.md"), HANDOFF);
+  assert.match(run(sb, event(sb, "PreCompact", { trigger: "manual" })), /HANDOFF\.md holds the last/);
+});
+
+test("PostToolBatch measures the context like the other events", () => {
+  const sb = sandbox();
+  writeFileSync(sb.transcript, assistant(130_000));
+  const out = run(sb, event(sb, "PostToolBatch", { tool_calls: [] }));
+  assert.equal(out.hookSpecificOutput.hookEventName, "PostToolBatch");
 });
 
 test("custom handoff_path is used in messages and existence checks", () => {
@@ -197,6 +238,8 @@ test("end to end: the script reads stdin, prints JSON, survives bad input, ignor
   const ok = exec(JSON.stringify(event(sb)));
   assert.equal(ok.status, 0);
   assert.ok(JSON.parse(ok.stdout).hookSpecificOutput);
+  const pre = exec(JSON.stringify(event(sb, "PreCompact", { trigger: "auto" })));
+  assert.match(pre.stdout, /^When summarizing/);              // raw text, not JSON
   const bad = exec("not json");
   assert.equal(bad.status, 0);
   assert.equal(bad.stdout, "");

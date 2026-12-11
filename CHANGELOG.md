@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0 (unreleased)
+- `PostToolBatch` replaces `PostToolUse`: one hook process per batch of tool calls instead of one per tool.
+- New `PreCompact` hook: instructions that make compaction summaries keep goal, decisions, failed approaches, next steps, open questions, and paths/IDs.
+- After `/compact`, the handoff's `## Current task` section is injected (max 4,000 chars). After `/clear`, still a pointer only.
+- Eval suite (`evals/`): checkpoint on signal, manual request, and a must-not-trigger case.
+- `.gitattributes` forces LF line endings.
+- 20 unit tests; live smoke tests on Windows for PostToolBatch, PreCompact, and SessionStart(compact).
+
 ## 0.1.0 (unreleased)
 - First plugin release, built from a personal settings hook.
 - Hook rewritten in dependency-free Node (exec form: no shell, same command on every OS).

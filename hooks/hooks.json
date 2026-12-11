@@ -1,28 +1,17 @@
 {
-  "description": "Measure the context on each prompt and tool call; fire the checkpoint skill once past the threshold. After /compact or /clear, point back to the handoff file.",
+  "description": "Measure the context on each prompt and after each tool batch; fire the checkpoint skill once past the threshold. Steer compaction summaries. After /compact or /clear, point back to the handoff file.",
   "hooks": {
     "SessionStart": [
-      {
-        "matcher": "compact|clear",
-        "hooks": [
-          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/checkpoint.mjs", "--data", "${CLAUDE_PLUGIN_DATA}"], "timeout": 10 }
-        ]
-      }
+      { "matcher": "compact|clear", "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/checkpoint.mjs", "--data", "${CLAUDE_PLUGIN_DATA}"], "timeout": 10 } ] }
     ],
     "UserPromptSubmit": [
-      {
-        "hooks": [
-          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/checkpoint.mjs", "--data", "${CLAUDE_PLUGIN_DATA}"], "timeout": 10 }
-        ]
-      }
+      { "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/checkpoint.mjs", "--data", "${CLAUDE_PLUGIN_DATA}"], "timeout": 10 } ] }
     ],
-    "PostToolUse": [
-      {
-        "matcher": "*",
-        "hooks": [
-          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/checkpoint.mjs", "--data", "${CLAUDE_PLUGIN_DATA}"], "timeout": 10 }
-        ]
-      }
+    "PostToolBatch": [
+      { "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/checkpoint.mjs", "--data", "${CLAUDE_PLUGIN_DATA}"], "timeout": 10 } ] }
+    ],
+    "PreCompact": [
+      { "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/checkpoint.mjs", "--data", "${CLAUDE_PLUGIN_DATA}"], "timeout": 10 } ] }
     ]
   }
 }

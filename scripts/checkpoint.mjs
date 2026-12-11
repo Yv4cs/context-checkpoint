@@ -3,9 +3,12 @@
  * context-checkpoint hook. Node >= 18, zero dependencies.
  *
  * Events (see hooks/hooks.json):
- *   UserPromptSubmit, PostToolUse  -> measure the context; once past the threshold, tell Claude to run
- *                                     the `context-checkpoint:checkpoint` skill and show the user a notice.
- *   SessionStart (compact | clear) -> if a handoff file exists, point the fresh context back to it.
+ *   UserPromptSubmit, PostToolBatch -> measure the context; once past the threshold, tell Claude to run
+ *                                      the `context-checkpoint:checkpoint` skill and show the user a notice.
+ *                                      (PostToolUse is also accepted, for older setups.)
+ *   PreCompact                      -> plain-text instructions that steer the compaction summary.
+ *   SessionStart (compact | clear)  -> if a handoff file exists: after compact, inject its 'Current task'
+ *                                      section; after clear, only point to the file.
  *
  * How the context is measured: the usage of the last main-thread assistant message in the session
  * transcript (input + cache read + cache creation tokens). Hooks receive no context-size field, and the
@@ -29,6 +32,7 @@ const TAIL_BYTES = 3_000_000;      // the last messages are enough; transcripts 
 const STATE_TTL_MS = 7 * 24 * 3600 * 1000;
 const WINDOW_AUTO = 400_000;       // `auto` compaction on 1M-window models (model-config docs)
 const WINDOW_200K = 200_000;
+const SECTION_MAX_CHARS = 4_000;   // well under the 10,000-char additionalContext cap
 
 // ---------- configuration ----------
 
@@ -151,18 +155,51 @@ function resolveHandoff(cfg, data, env) {
   return isAbsolute(cfg.handoffPath) ? cfg.handoffPath : resolve(root, cfg.handoffPath);
 }
 
+/** The "## Current task" section of the handoff file (up to the next level-1/2 heading), or null. */
+export function currentTaskSection(text, maxChars = SECTION_MAX_CHARS) {
+  const lines = String(text).split(/\r?\n/);
+  const start = lines.findIndex((l) => /^##\s+current task\b/i.test(l));
+  if (start < 0) return null;
+  let end = lines.findIndex((l, i) => i > start && /^#{1,2}\s/.test(l));
+  if (end < 0) end = lines.length;
+  const section = lines.slice(start, end).join("\n").trim();
+  return section.length > maxChars
+    ? `${section.slice(0, maxChars)}\n… (truncated; read the file for the rest)` : section;
+}
+
 function onSessionStart(data, cfg, env) {
   const source = data.source;
   if (source !== "compact" && source !== "clear") return null;
-  if (!existsSync(resolveHandoff(cfg, data, env))) return null;   // stay silent in projects that never used it
+  const file = resolveHandoff(cfg, data, env);
+  if (!existsSync(file)) return null;   // stay silent in projects that never used it
   const f = cfg.handoffPath;
-  const note = source === "compact"
-    ? `The conversation was just compacted. The latest checkpoint is in ${f} ('Current task'): read it before `
-      + "continuing if the summary lacks next steps, decisions, or open questions."
-    : `This session started after /clear. If the user's request continues earlier work, read ${f} `
+  let note;
+  if (source === "compact") {
+    // Compaction means "continue the same work": inject the section itself and save a Read call.
+    let section = null;
+    try { section = currentTaskSection(readFileSync(file, "utf8")); } catch { /* fall back to a pointer */ }
+    note = section
+      ? `The conversation was just compacted. This is the 'Current task' section of ${f} as last written. `
+        + "It may be older than the summary: trust the more recent source, and re-check live state before "
+        + `acting.\n\n${section}`
+      : `The conversation was just compacted. The latest checkpoint is in ${f}: read it before continuing if `
+        + "the summary lacks next steps, decisions, or open questions.";
+  } else {
+    // After /clear the next task may be unrelated: a pointer only, so new topics pay ~60 tokens, not ~1k.
+    note = `This session started after /clear. If the user's request continues earlier work, read ${f} `
       + "('Current task' first) and re-check live state (branch, running jobs) before acting; if it is a new "
       + "topic, ignore it.";
+  }
   return { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: note } };
+}
+
+/** PreCompact: plain stdout becomes instructions for the compaction summary (hooks docs). */
+function onPreCompact(data, cfg, env) {
+  const exists = existsSync(resolveHandoff(cfg, data, env));
+  return "When summarizing, keep these as concrete facts: the current goal; decisions taken and why; failed "
+    + "approaches and unresolved bugs with their symptoms; exact next steps in order; open questions for the "
+    + "user; file paths, commands, commit hashes, and IDs of running jobs. Drop redundant tool output."
+    + (exists ? ` Mention that ${cfg.handoffPath} holds the last written checkpoint.` : "");
 }
 
 function onContextEvent(data, cfg, env, dir) {
@@ -207,7 +244,9 @@ export function handle(data, { env = process.env, argv = process.argv } = {}) {
   const cfg = readConfig(env);
   switch (data?.hook_event_name) {
     case "SessionStart": return onSessionStart(data, cfg, env);
+    case "PreCompact": return onPreCompact(data, cfg, env);
     case "UserPromptSubmit":
+    case "PostToolBatch":
     case "PostToolUse": return onContextEvent(data, cfg, env, dataDir(argv, env));
     default: return null;
   }
@@ -220,7 +259,7 @@ function main() {
   process.stdin.on("end", () => {
     try {
       const out = handle(JSON.parse(raw));
-      if (out) process.stdout.write(JSON.stringify(out));
+      if (out) process.stdout.write(typeof out === "string" ? out : JSON.stringify(out));
     } catch { /* a checkpoint helper must never break the session */ }
     process.exitCode = 0;
   });

@@ -204,6 +204,9 @@ If we can't show (e) with numbers, contributing to an existing project may be th
 11. **README that is honest about scope:** what it measures (transcript-derived, undocumented format), Node requirement, Windows notes, how it differs from auto-handoff mods, and a warning to remove old `settings.local.json` hooks to avoid double runs. Source: hooks.md (plugin copies don't dedupe), BP (context no longer the main constraint).
 
 ### P1: soon after
+
+> **Status 2026-12-11: items 1-6 done in v0.2.0.** PostToolBatch replaces PostToolUse; PreCompact hook; Current-task injection after compact only (after clear: pointer, to save tokens on new topics); evals in `evals/` (results in `evals/RESULTS.md`); version bumped; manual trigger = `/context-checkpoint:checkpoint` (skills are user-invocable by default). Live-verified on Windows: PostToolBatch fires the checkpoint, PreCompact output reaches compaction, SessionStart(compact) injects the section. Answer to an open question: plugin hooks do load in `claude plugin eval` runs (plugin-evals docs).
+
 1. **`PostToolBatch` instead of `PostToolUse(*)`** (fewer process spawns). Keep a short timeout on `UserPromptSubmit`. Source: hooks.md.
 2. **PreCompact hook:** print compaction instructions that preserve HANDOFF next steps, decisions, and failed approaches. This covers users who let auto-compact run. Source: hooks.md (PreCompact stdout), C ("Compact instructions").
 3. **SessionStart(`compact|clear`):** inject the "Current task" section itself (truncated well under 10,000 chars), not only a pointer. Source: CW, hooks.md.

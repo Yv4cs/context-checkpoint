@@ -1,7 +1,7 @@
 {
   "name": "context-checkpoint",
   "displayName": "Context Checkpoint",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Early, human-in-the-loop context checkpoint: when a session grows past a token threshold, Claude writes an in-repo HANDOFF.md and advises /clear, /compact, or wait.",
   "author": {
     "name": "Yv4cs"
