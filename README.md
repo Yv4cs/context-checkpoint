@@ -1,6 +1,6 @@
 # context-checkpoint
 
-A small Claude Code plugin. When a session's context grows past a threshold (120k tokens by default), Claude stops at a safe point, writes an in-repo `HANDOFF.md`, and tells you whether to `/clear`, `/compact`, or keep going. You decide; nothing is cleared automatically.
+A small Claude Code plugin. When a session's context grows past a threshold (120k tokens by default), Claude stops at a safe point, writes an in-repo checkpoint (`.checkpoint/STATE.md`), and tells you whether to `/clear`, `/compact`, or keep going. You decide; nothing is cleared automatically.
 
 It also turns off skills, plugins, and MCP servers that sit in every request but you never use in this project, and tells you what they cost ([Audit](#audit-unused-skills-plugins-and-mcp-servers)).
 
@@ -9,15 +9,17 @@ It also turns off skills, plugins, and MCP servers that sit in every request but
                                         │
                                         ▼
                      Claude finishes the current small step
-                     rewrites HANDOFF.md (goal, done, decisions,
-                     failed approaches, next steps, open questions)
+                     rewrites .checkpoint/STATE.md (goal, done,
+                     decisions, failed approaches, next steps,
+                     open questions); appends to decisions.md
                                         │
                                         ▼
                "Suggest: /clear now, because ...  After clearing,
-                type: read HANDOFF.md and continue"
+                type: continue"
                                         │
-               you type /clear ──► new session: the hook reminds
-                                   Claude that HANDOFF.md exists
+               you type /clear ──► hook writes auto-snapshot.md (0 tokens)
+                                   new session: the hook points Claude
+                                   to STATE.md (~60 tokens)
 ```
 
 ## Why
@@ -54,10 +56,11 @@ Nothing to do: the hook checks the context on every prompt and after each batch 
 ## What else it does
 
 - **Steers compaction.** Before any `/compact` or auto-compact, a `PreCompact` hook asks the summary to keep the goal, decisions, failed approaches, next steps, open questions, and paths/commands/IDs, and to drop redundant tool output.
-- **Restores the task after compaction.** Right after a compaction, it injects the `## Current task` section of the handoff file (capped at 4,000 characters), so Claude does not need an extra file read.
-- **After `/clear` it only points to the file** (~60 tokens). The next task may be unrelated, so it does not pay ~1k tokens for a section you may not need.
+- **Restores the task after compaction.** Right after a compaction, it injects `STATE.md` (or the `## Current task` section of `HANDOFF.md`), capped at 4,000 characters, so Claude does not need an extra file read.
+- **After `/clear` it only points to the file** (~60–90 tokens). The next task may be unrelated, so it does not pay ~1k tokens for a file you may not need. It names `auto-snapshot.md` only when that is newer than `STATE.md`.
+- **Auto snapshot at `/clear` and exit, 0 tokens.** A `SessionEnd` hook writes what happened since the last checkpoint (your last requests, files edited, last commands, git branch and changes, Claude's last message) to `.checkpoint/auto-snapshot.md`, from the transcript, without the model. Likely secrets are redacted. Turn off with `snapshot_on_clear=off`.
 
-All of this happens only in projects that have the handoff file, except the compaction instructions, which help any session.
+All of this happens only in projects that already have a checkpoint, except the compaction instructions, which help any session. The hook never creates the folder; only the skill does.
 
 ## Audit: unused skills, plugins, and MCP servers
 
@@ -95,13 +98,21 @@ Set `audit_mode` to `remind` to get only a one-line reminder (when 500+ tokens p
 
 ## Settings
 
-Installing from the `/plugin` menu asks for these. `claude plugin install` from a shell does not ask; the defaults below apply until you change them in `/config`, with `/plugin configure context-checkpoint@context-checkpoint`, or at install time with `--config threshold_tokens=150000`.
+Installing from the `/plugin` menu asks for these. `claude plugin install` from a shell does not ask; the defaults below apply until you change them in `/config`, with `/plugin configure context-checkpoint@context-checkpoint`, or at install time with `--config threshold=150k`.
+
+**Change the threshold by picking from a list** (no typing, no typos). In Claude Code:
+
+```
+/plugin configure context-checkpoint@context-checkpoint
+```
+
+`Checkpoint threshold` offers `60k` `80k` `100k` `120k` (default) `150k` `200k` `250k` `300k`, or a share of the auto-compact window: `20%` `30%` `40%` `50%` `60%`. Lower = cheaper sessions and more frequent checkpoints. The other choices (`audit_mode`, `snapshot_on_clear`, `color`) are pickers too. From a script: `echo '{"threshold":"150k"}' | claude plugin configure context-checkpoint@context-checkpoint --values-stdin`. The optional status line follows the new value once the hook has run in a session.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `threshold_tokens` | `120000` | Fire once the context reaches this many tokens. |
-| `threshold_percent` | `0` | If above 0, fire at this percent of the auto-compact window instead (see below). |
-| `handoff_path` | `HANDOFF.md` | Handoff file, relative to the project root. |
+| `threshold` | `120k` | When to checkpoint: tokens (`60k` … `300k`) or a percent of the auto-compact window (`20%` … `60%`, see below). Replaces 0.3.0's `threshold_tokens` / `threshold_percent`, which are still read if `threshold` is not set. |
+| `handoff_path` | empty (auto) | Where the checkpoint lives. Empty = `.checkpoint/`, or `HANDOFF.md` if the project already has one and no `.checkpoint/` (0.3.0 and older behave unchanged). A path ending in `/` is a folder; any other path is a single file. Relative to the project root. |
+| `snapshot_on_clear` | `on` | Write the 0-token auto snapshot at `/clear` and exit. `off` = never. |
 | `audit_mode` | `auto` | Startup audit: `auto` turns unused items off (see [Audit](#audit-unused-skills-plugins-and-mcp-servers)), `remind` only shows a line, `off`. |
 | `audit_window_days` | `30` | An item counts as unused if not used in this many days (7–365). Shorter turns off more, including monthly tasks; Claude Code keeps transcripts for `cleanupPeriodDays` (30 by default), so a longer window needs that raised too. |
 | `audit_every_days` | `7` | How often the startup audit may run per project. `0` = never. |
@@ -109,23 +120,24 @@ Installing from the `/plugin` menu asks for these. `claude plugin install` from 
 
 The checkpoint fires **once**. It re-arms only after the context drops below 60% of the threshold (after `/clear` or `/compact`), so it can fire again in the next long stretch.
 
-**Auto-compact window** (used for the percentage in the notice and by `threshold_percent`): `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, then `autoCompactWindow` / `modelSettings.<model>.autoCompactWindow` in your settings files, then 200k for older 200k-window models or `CLAUDE_CODE_DISABLE_1M_CONTEXT`, otherwise 400k. It is a best guess; the absolute `threshold_tokens` default does not depend on it.
+**Auto-compact window** (used for the percentage in the notice and by a `%` threshold): `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, then `autoCompactWindow` / `modelSettings.<model>.autoCompactWindow` in your settings files, then 200k for older 200k-window models or `CLAUDE_CODE_DISABLE_1M_CONTEXT`, otherwise 400k. It is a best guess; the default `120k` threshold does not depend on it.
 
 ## Optional: status line
 
-If you have no status line yet, `scripts/statusline.mjs` shows the context size against the checkpoint threshold on every turn:
+If you have no status line yet, `scripts/statusline.mjs` shows the context size against the checkpoint threshold, and the checkpoint's state, on every turn:
 
 ```
 ctx 87k / 120k · 22% of auto-compact
+handoff auto-update at 120k · 33k (28%) left · .checkpoint/STATE.md saved 14:02
 ```
 
-Green below 60% of the threshold, yellow up to it, red with `checkpoint due` past it. It reads the official status-line JSON (`context_window.total_input_tokens` and `used_percentage`), not the transcript. It shows `ctx –` before the first response and right after `/compact`, when Claude Code reports no size.
+Line 1 is green below 60% of the threshold, yellow up to it, red with `checkpoint due` past it. Line 2 follows the checkpoint: how much is left before Claude updates it, then `Claude is updating .checkpoint/STATE.md for the current task…` once the hook has fired, then `.checkpoint/STATE.md updated 14:35 · /clear is safe` when the file is written. It reads the official status-line JSON (`context_window.total_input_tokens` and `used_percentage`), not the transcript. It shows `ctx –` before the first response and right after `/compact`, when Claude Code reports no size.
 
 The plugin does not install it: plugins cannot set `statusLine`, and the plugin's install folder changes on every update. Copy the file to a stable path instead:
 
 ```bash
 curl -fsSL -o ~/.claude/context-statusline.mjs \
-  https://raw.githubusercontent.com/Yv4cs/context-checkpoint/context-checkpoint--v0.2.2/scripts/statusline.mjs
+  https://raw.githubusercontent.com/Yv4cs/context-checkpoint/context-checkpoint--v0.3.1/scripts/statusline.mjs
 ```
 
 Then add to `~/.claude/settings.json`:
@@ -137,19 +149,24 @@ Then add to `~/.claude/settings.json`:
 ```
 
 - **Windows:** the command runs in Git Bash if it is installed, otherwise in PowerShell, which does not expand `~`. Use the full path with forward slashes, quoted if it has a space: `"command": "node \"C:/Users/Your Name/.claude/context-statusline.mjs\""`.
-- **Match your plugin settings:** add `--threshold 150000` if you changed `threshold_tokens`, or `--percent 30` if you use `threshold_percent`. The script cannot read plugin options. `--no-color` (or the `NO_COLOR` env var) prints plain text.
+- **Follows your plugin settings:** the hook writes its effective threshold and checkpoint path to its state file (`~/.claude/plugins/data/context-checkpoint-context-checkpoint/`), and the script reads them, so picking a new `threshold` or `handoff_path` is enough. `--threshold`, `--percent`, and `--handoff` are only used before the hook has run once; `--data <dir>` if your plugin data lives elsewhere. `--no-handoff` shows line 1 only. `--no-color` (or the `NO_COLOR` env var) prints plain text.
 - **Already have a status line?** Keep it. The plugin works without this script. Or pipe the same stdin to the script from your own: `echo "$input" | node ~/.claude/context-statusline.mjs`.
 
-## What the handoff contains
+## What the checkpoint contains
 
-The skill rewrites (does not append to) the handoff file, under ~80 lines:
+One small file is read when you resume; the rest is read only when needed. That keeps resuming cheap however long the project runs ([why](docs/handoff-format-research.md)).
 
-- timestamp and a reminder to re-check live state (branch, running jobs) before acting;
-- goal, what was done (verified vs not), **decisions taken**, **failed approaches / unresolved bugs**;
-- exact next steps, open questions, commands to resume;
-- references by path, commit, or URL instead of pasted content.
+| File | Written by | Read at resume? |
+|---|---|---|
+| `STATE.md` | Claude, **rewritten whole** each checkpoint, under ~60 lines: timestamp, goal, done (verified vs not), decisions the task depends on, failed approaches, exact next steps, open questions, resume commands, blockers, references | **Yes, the only one** |
+| `decisions.md` | Claude, **one appended line** per new decision, with the reason | On demand |
+| `notes.md` | Claude, long-lived facts (status, conventions, watch-outs), edited line by line | On demand |
+| `auto-snapshot.md` | the hook at `/clear` and exit, overwritten | Only if newer than `STATE.md` |
+| `archive/` | Claude, old decisions and finished work | Never by default |
 
-It never writes secrets into the file. Commit it or add it to `.gitignore`; your choice.
+Claude does not touch a file that has nothing new, and creates no empty placeholders. A project that already has a `HANDOFF.md` keeps it (same content in one file, with the snapshot as a section) until you set `handoff_path` to `.checkpoint/`; the skill then moves it into the folder and leaves a one-line stub.
+
+It never writes secrets into these files. They are personal working notes: we suggest adding `.checkpoint/` to your `.gitignore` (the plugin never edits it).
 
 ## Evidence
 
@@ -162,7 +179,7 @@ A small eval suite (`evals/`) compares runs with and without the plugin on Haiku
 - Subagent activity is ignored (both subagent hook events and subagent transcript entries).
 - Claude cannot run `/clear` or `/compact` itself. You type the command.
 - The audit reads the same undocumented transcripts, including the skill/agent/MCP listing entries. It only knows this machine's history (Claude Code deletes transcripts after `cleanupPeriodDays`, 30 by default). Token counts are estimates (characters ÷ 4). A skill you use from another machine or only by hand in rare cases may look unused: that is why skills become `user-invocable-only`, which keeps `/name` working. Changes take effect in the next session. If Claude Code creates `.claude/settings.local.json` it is git-ignored; if the audit creates it first, check your `.gitignore`.
-- State (one tiny JSON file per session) lives in the plugin's data directory (`~/.claude/plugins/data/...`) and is pruned after 7 days.
+- State (one tiny JSON file per session, plus `config.json` with the effective settings for the status line) lives in the plugin's data directory (`~/.claude/plugins/data/...`) and is pruned after 7 days.
 
 ## How it compares
 

@@ -1,8 +1,8 @@
 {
   "name": "context-checkpoint",
   "displayName": "Context Checkpoint",
-  "version": "0.3.0",
-  "description": "Early, human-in-the-loop context checkpoint: when a session grows past a token threshold, Claude writes an in-repo HANDOFF.md and advises /clear, /compact, or wait. Plus an audit that turns off skills, plugins, and MCP servers you never use in a project, which otherwise sit in every request.",
+  "version": "0.3.1",
+  "description": "Early, human-in-the-loop context checkpoint: when a session grows past a token threshold, Claude writes an in-repo checkpoint (.checkpoint/STATE.md, or HANDOFF.md) and advises /clear, /compact, or wait. Plus an audit that turns off skills, plugins, and MCP servers you never use in a project, which otherwise sit in every request.",
   "author": {
     "name": "Yv4cs"
   },
@@ -24,33 +24,43 @@
     "hosts": []
   },
   "userConfig": {
-    "threshold_tokens": {
-      "type": "number",
-      "title": "Checkpoint threshold (tokens)",
-      "description": "Fire the checkpoint once the context reaches this many tokens. Ignored when threshold_percent is above 0.",
-      "default": 120000,
-      "min": 10000,
-      "max": 1000000
-    },
-    "threshold_percent": {
-      "type": "number",
-      "title": "Checkpoint threshold (% of the auto-compact window)",
-      "description": "0 = use threshold_tokens. Otherwise fire at this percent of the detected auto-compact window.",
-      "default": 0,
-      "min": 0,
-      "max": 95
+    "threshold": {
+      "type": "string",
+      "title": "Checkpoint threshold",
+      "description": "When Claude saves the checkpoint and suggests /clear. Tokens (120k = default) or a percent of the auto-compact window (30% = 120k on a 400k window). Lower = cheaper, more frequent checkpoints.",
+      "default": "120k",
+      "options": [
+        "60k",
+        "80k",
+        "100k",
+        "120k",
+        "150k",
+        "200k",
+        "250k",
+        "300k",
+        "20%",
+        "30%",
+        "40%",
+        "50%",
+        "60%"
+      ]
     },
     "handoff_path": {
       "type": "string",
-      "title": "Handoff file",
-      "description": "Path of the handoff file, relative to the project root.",
-      "default": "HANDOFF.md"
+      "title": "Checkpoint location",
+      "description": "Empty = auto: a .checkpoint/ folder (STATE.md is the only file read at resume), or HANDOFF.md if the project already has one and no .checkpoint/. A path ending in / is a folder; any other path is a single file. Relative to the project root.",
+      "default": ""
     },
     "audit_mode": {
       "type": "string",
       "title": "Unused-items audit at startup",
       "description": "auto = turn off skills/plugins/MCP servers unused in this project for audit_window_days (project-only, undo with /context-checkpoint:audit undo) and tell you; remind = only show one line; off = never.",
-      "default": "auto"
+      "default": "auto",
+      "options": [
+        "auto",
+        "remind",
+        "off"
+      ]
     },
     "audit_window_days": {
       "type": "number",
@@ -68,11 +78,25 @@
       "min": 0,
       "max": 365
     },
+    "snapshot_on_clear": {
+      "type": "string",
+      "title": "Auto snapshot at /clear and exit",
+      "description": "on = when you /clear or exit, write what happened since the last checkpoint (requests, files edited, commands, git state) to .checkpoint/auto-snapshot.md (or a section of HANDOFF.md). Only if a checkpoint exists. No model, 0 tokens. off = never.",
+      "default": "on",
+      "options": [
+        "on",
+        "off"
+      ]
+    },
     "color": {
       "type": "string",
       "title": "Colored messages",
       "description": "on = colors and icons in the plugin's messages; off = plain text (also when the NO_COLOR env var is set).",
-      "default": "on"
+      "default": "on",
+      "options": [
+        "on",
+        "off"
+      ]
     }
   }
 }

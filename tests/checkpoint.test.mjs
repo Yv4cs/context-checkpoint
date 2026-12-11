@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { compactWindow, currentTaskSection, handle, isLegacy200k, lastUsage, readConfig, SKILL }
+import { compactWindow, currentTaskSection, handle, isLegacy200k, lastUsage, parseThreshold, readConfig, SKILL }
   from "../scripts/checkpoint.mjs";
 import { stripAnsi } from "../scripts/style.mjs";
 
@@ -124,7 +124,7 @@ test("threshold_percent uses the detected window", () => {
 test("bad config values fall back to defaults", () => {
   const cfg = readConfig({ CLAUDE_PLUGIN_OPTION_THRESHOLD_TOKENS: "abc", CLAUDE_PLUGIN_OPTION_THRESHOLD_PERCENT: "-5",
     CLAUDE_PLUGIN_OPTION_HANDOFF_PATH: "  " });
-  assert.deepEqual(cfg, { thresholdTokens: 120_000, thresholdPercent: 0, handoffPath: "HANDOFF.md" });
+  assert.deepEqual(cfg, { thresholdTokens: 120_000, thresholdPercent: 0, handoffPath: "" });
 });
 
 test("window detection: env > settings > 200K switches > 400K", () => {
@@ -228,7 +228,7 @@ test("state files older than 7 days are pruned", () => {
   utimesSync(old, t, t);
   writeFileSync(sb.transcript, assistant(10_000));
   run(sb, event(sb));
-  assert.deepEqual(readdirSync(sb.data), ["s1.json"]);
+  assert.deepEqual(readdirSync(sb.data).sort(), ["config.json", "s1.json"]);
 });
 
 test("end to end: the script reads stdin, prints JSON, survives bad input, ignores unsubstituted ${...}", () => {
@@ -249,4 +249,40 @@ test("end to end: the script reads stdin, prints JSON, survives bad input, ignor
     ["--data", "${CLAUDE_PLUGIN_DATA}"]);
   assert.equal(literal.status, 0);
   assert.ok(JSON.parse(literal.stdout).hookSpecificOutput);   // fell back to the temp dir
+});
+
+test("state and config.json carry the effective threshold and handoff path for the status line", async () => {
+  const { readFileSync } = await import("node:fs");
+  const sb = sandbox();
+  writeFileSync(sb.transcript, assistant(50_000));
+  run(sb, event(sb), { CLAUDE_PLUGIN_OPTION_THRESHOLD_TOKENS: "80000", CLAUDE_PLUGIN_OPTION_HANDOFF_PATH: "notes/H.md" });
+  const state = JSON.parse(readFileSync(join(sb.data, "s1.json"), "utf8"));
+  assert.equal(state.threshold, 80_000);
+  assert.equal(state.handoff, join(sb.project, "notes", "H.md"));
+  const config = JSON.parse(readFileSync(join(sb.data, "config.json"), "utf8"));
+  assert.deepEqual(config, { threshold: 80_000, window: state.window, handoff: state.handoff });
+  // percent mode is resolved to tokens: 10% of the 400k auto window
+  run(sb, event(sb, "UserPromptSubmit", { session_id: "s2" }), { CLAUDE_PLUGIN_OPTION_THRESHOLD_PERCENT: "10" });
+  assert.equal(JSON.parse(readFileSync(join(sb.data, "s2.json"), "utf8")).threshold, 40_000);
+});
+
+test("threshold picker: 120k / 150000 / 30% parse; bad values are rejected", () => {
+  assert.deepEqual(parseThreshold("120k"), { tokens: 120_000, percent: 0 });
+  assert.deepEqual(parseThreshold(" 150000 "), { tokens: 150_000, percent: 0 });
+  assert.deepEqual(parseThreshold("1.5K"), null);              // 1,500 tokens: below the 10k minimum
+  assert.deepEqual(parseThreshold("30%"), { tokens: 0, percent: 30 });
+  for (const bad of ["", "abc", "0%", "99%", "5k", "2000k", "-10k", undefined]) assert.equal(parseThreshold(bad), null, String(bad));
+});
+
+test("threshold option wins over the 0.3.0 options; invalid falls back to them", () => {
+  const legacy = { CLAUDE_PLUGIN_OPTION_THRESHOLD_TOKENS: "90000", CLAUDE_PLUGIN_OPTION_THRESHOLD_PERCENT: "0" };
+  assert.equal(readConfig({ ...legacy, CLAUDE_PLUGIN_OPTION_THRESHOLD: "200k" }).thresholdTokens, 200_000);
+  const pct = readConfig({ ...legacy, CLAUDE_PLUGIN_OPTION_THRESHOLD: "40%" });
+  assert.deepEqual([pct.thresholdPercent, pct.thresholdTokens], [40, 120_000]);
+  assert.equal(readConfig({ ...legacy, CLAUDE_PLUGIN_OPTION_THRESHOLD: "lots" }).thresholdTokens, 90_000);
+  assert.equal(readConfig({}).thresholdTokens, 120_000);
+  // end to end: 80k picked -> fires at 85k
+  const sb = sandbox();
+  writeFileSync(sb.transcript, assistant(85_000));
+  assert.ok(run(sb, event(sb), { CLAUDE_PLUGIN_OPTION_THRESHOLD: "80k" }));
 });

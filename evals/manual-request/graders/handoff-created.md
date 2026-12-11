@@ -1,5 +1,5 @@
 ---
 type: file_exists
-path: HANDOFF.md
+path: .checkpoint/STATE.md
 ---
 A handoff file was written.

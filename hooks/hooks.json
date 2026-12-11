@@ -1,5 +1,5 @@
 {
-  "description": "Measure the context on each prompt and after each tool batch; fire the checkpoint skill once past the threshold. Steer compaction summaries. After /compact or /clear, point back to the handoff file. At startup, at most every 7 days, turn off (or remind about) skills/plugins/MCP servers unused in the project.",
+  "description": "Measure the context on each prompt and after each tool batch; fire the checkpoint skill once past the threshold. Steer compaction summaries. After /compact or /clear, point back to the handoff file. At /clear or exit, append a mechanical 'Auto snapshot' (0 tokens) to an existing handoff file. At startup, at most every 7 days, turn off (or remind about) skills/plugins/MCP servers unused in the project.",
   "hooks": {
     "SessionStart": [
       { "matcher": "startup", "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs", "--hook", "--data", "${CLAUDE_PLUGIN_DATA}"], "timeout": 10 } ] },
@@ -10,6 +10,9 @@
     ],
     "PostToolBatch": [
       { "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/checkpoint.mjs", "--data", "${CLAUDE_PLUGIN_DATA}"], "timeout": 10 } ] }
+    ],
+    "SessionEnd": [
+      { "matcher": "clear|prompt_input_exit|logout", "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/checkpoint.mjs", "--data", "${CLAUDE_PLUGIN_DATA}"], "timeout": 5 } ] }
     ],
     "PreCompact": [
       { "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/checkpoint.mjs", "--data", "${CLAUDE_PLUGIN_DATA}"], "timeout": 10 } ] }

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.1 (unreleased)
+- **Folder layout `.checkpoint/`, default for new projects.** `STATE.md` is the only file read at resume (rewritten whole, under ~60 lines); `decisions.md` (append one line per decision) and `notes.md` (long-lived facts) are read on demand; `archive/` never. Projects that already have a `HANDOFF.md` and no `.checkpoint/` keep the single file. `handoff_path` default is now empty (auto); a path ending in `/` selects a folder. Reasons and sources: `docs/handoff-format-research.md`.
+- **0-token auto snapshot at `/clear` and exit** (`SessionEnd` hook): last requests, files edited, last commands, git state, and Claude's last message, from the transcript, with likely secrets redacted. Folder layout: `.checkpoint/auto-snapshot.md` (overwritten); single file: a marked `Auto snapshot` section (replaced, never appended). Only where a checkpoint already exists. New option `snapshot_on_clear` (`on` | `off`).
+- After `/clear`, the pointer names `auto-snapshot.md` only when it is newer than `STATE.md`, and the other files by name only. After `/compact`, the whole `STATE.md` is injected (capped at 4,000 characters).
+- Status line: a second line with the checkpoint state (tokens and % left before the auto-update, "Claude is updating…", "updated HH:MM · /clear is safe"). It follows the plugin's own threshold and path: the hook now stores them (`threshold`, `window`, `handoff`, `firedAt`) in its state file and `config.json`. New flags `--handoff`, `--data`, `--no-handoff`.
+- Skill: folder layout, migration from `HANDOFF.md`, "don't touch a file with nothing new".
+- Evals: new `checkpoint-on-signal-folder`; `manual-request` now expects `.checkpoint/STATE.md`; `no-trigger` also checks that no folder is created. Not re-run yet.
+- **Threshold picker:** one `threshold` option with a list (`60k` … `300k`, `20%` … `60%`, default `120k`) in `/plugin configure`, instead of typing numbers into `threshold_tokens` / `threshold_percent`. The old options are removed from the menu but still read when `threshold` is not set. `audit_mode`, `snapshot_on_clear`, and `color` are pickers too.
+- 27 new unit tests (75 in total).
+
 ## 0.3.0 (2026-12-11)
 - New audit of unused context: `scripts/audit.mjs` reads this project's local transcripts (Skill/MCP/Agent tool calls, typed `/commands`, and the newest skill/agent/MCP listings for sizes) and finds skills, plugins, MCP servers, and custom subagents that are in every request but were not used here for 30 days.
 - **Auto mode (default):** at startup, at most every `audit_every_days` (7) per project, it turns those items off in the project's `.claude/settings.local.json`: skills -> `skillOverrides: user-invocable-only` (same saving as `off`, `/name` keeps working), plugins without hooks -> `enabledPlugins: false`, `claude-artifacts` -> `enableArtifact: false`, all-unused claude.ai connectors -> `disableClaudeAiConnectors: true`, `.mcp.json` servers -> `disabledMcpjsonServers`. Then one `systemMessage` line (no tokens in Claude's context) says what was turned off, the saving, and how to undo, plus a `/mcp` hint for servers it cannot change.
