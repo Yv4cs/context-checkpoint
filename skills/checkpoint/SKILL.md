@@ -5,7 +5,7 @@ description: Saves the session state to an in-repo handoff file (HANDOFF.md by d
 
 # Context checkpoint
 
-Claude cannot run `/clear` or `/compact` itself. This skill saves what a fresh session needs, then the user decides with one command. Reply to the user in the language they have been using.
+Claude cannot run `/clear` or `/compact` itself. This skill saves what a fresh session needs, then the user decides with one command. Language: answer in English by default. If the user mostly writes in another language in this session (not just one short message), answer in that language. Write the handoff file in the language it already uses; a new one in English.
 
 ## Checklist (do these in order)
 

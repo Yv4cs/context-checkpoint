@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { compactWindow, currentTaskSection, handle, isLegacy200k, lastUsage, readConfig, SKILL }
   from "../scripts/checkpoint.mjs";
+import { stripAnsi } from "../scripts/style.mjs";
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "..", "scripts", "checkpoint.mjs");
 
@@ -53,7 +54,7 @@ test("past the threshold: fires once, names the namespaced skill, then stays qui
   assert.equal(out.hookSpecificOutput.hookEventName, "UserPromptSubmit");
   assert.match(out.hookSpecificOutput.additionalContext, /CONTEXT CHECKPOINT/);
   assert.ok(out.hookSpecificOutput.additionalContext.includes(SKILL));
-  assert.match(out.systemMessage, /130k tokens/);
+  assert.match(stripAnsi(out.systemMessage), /130k tokens · threshold 120k\n.*33% of the 400k auto-compact window/);
   appendFileSync(sb.transcript, assistant(140_000));
   assert.equal(run(sb, event(sb, "PostToolUse")), null);
 });

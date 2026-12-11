@@ -6,6 +6,8 @@
  *   UserPromptSubmit, PostToolBatch -> measure the context; once past the threshold, tell Claude to run
  *                                      the `context-checkpoint:checkpoint` skill and show the user a notice.
  *                                      (PostToolUse is also accepted, for older setups.)
+ *   UserPromptSubmit with a typed `/context-checkpoint:audit ...` -> runs the audit locally and blocks the
+ *                                      prompt; the result is shown to the user only (see audit.mjs).
  *   PreCompact                      -> plain-text instructions that steer the compaction summary.
  *   SessionStart (compact | clear)  -> if a handoff file exists: after compact, inject its 'Current task'
  *                                      section; after clear, only point to the file.
@@ -24,6 +26,8 @@ import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, re
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { promptCommand } from "./audit.mjs";
+import { ICON, bar, makeStyle } from "./style.mjs";
 
 export const SKILL = "context-checkpoint:checkpoint";
 const DEFAULTS = { threshold_tokens: 120_000, threshold_percent: 0, handoff_path: "HANDOFF.md" };
@@ -227,9 +231,13 @@ function onContextEvent(data, cfg, env, dir) {
   const k = (n) => `${Math.round(n / 1000)}k`;
   const pct = Math.round((100 * usage.tokens) / window);
   const size = `${k(usage.tokens)} tokens, ~${pct}% of the ${k(window)} auto-compact window`;
+  const S = makeStyle({ env });
   return {
-    systemMessage: `Context checkpoint (${size}): Claude will update ${cfg.handoffPath}, then suggest /clear, `
-      + "/compact, or wait.",
+    systemMessage: `${S.head(ICON.warn, S.yellow, "Context checkpoint", `${S.bold(k(usage.tokens))} tokens`,
+      `threshold ${k(threshold)}`)}\n`
+      + `  ${bar(usage.tokens / window, S, { warnAt: threshold / window })} ${S.dim(`${pct}% of the ${k(window)} auto-compact window`)}\n`
+      + `  ${S.dim(ICON.tip)} Claude will update ${S.bold(cfg.handoffPath)}, then suggest ${S.cyan("/clear")}, `
+      + `${S.cyan("/compact")}, or wait.`,
     hookSpecificOutput: {
       hookEventName: data.hook_event_name,
       additionalContext: `CONTEXT CHECKPOINT: the context is at ${size}, past the ${k(threshold)}-token `
@@ -245,7 +253,7 @@ export function handle(data, { env = process.env, argv = process.argv } = {}) {
   switch (data?.hook_event_name) {
     case "SessionStart": return onSessionStart(data, cfg, env);
     case "PreCompact": return onPreCompact(data, cfg, env);
-    case "UserPromptSubmit":
+    case "UserPromptSubmit": return promptCommand(data, { env, argv }) ?? onContextEvent(data, cfg, env, dataDir(argv, env));
     case "PostToolBatch":
     case "PostToolUse": return onContextEvent(data, cfg, env, dataDir(argv, env));
     default: return null;

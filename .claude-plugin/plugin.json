@@ -1,8 +1,8 @@
 {
   "name": "context-checkpoint",
   "displayName": "Context Checkpoint",
-  "version": "0.2.2",
-  "description": "Early, human-in-the-loop context checkpoint: when a session grows past a token threshold, Claude writes an in-repo HANDOFF.md and advises /clear, /compact, or wait.",
+  "version": "0.3.0",
+  "description": "Early, human-in-the-loop context checkpoint: when a session grows past a token threshold, Claude writes an in-repo HANDOFF.md and advises /clear, /compact, or wait. Plus an audit that turns off skills, plugins, and MCP servers you never use in a project, which otherwise sit in every request.",
   "author": {
     "name": "Yv4cs"
   },
@@ -15,7 +15,10 @@
     "compact",
     "clear",
     "tokens",
-    "session"
+    "session",
+    "audit",
+    "skills",
+    "mcp"
   ],
   "network": {
     "hosts": []
@@ -42,6 +45,34 @@
       "title": "Handoff file",
       "description": "Path of the handoff file, relative to the project root.",
       "default": "HANDOFF.md"
+    },
+    "audit_mode": {
+      "type": "string",
+      "title": "Unused-items audit at startup",
+      "description": "auto = turn off skills/plugins/MCP servers unused in this project for audit_window_days (project-only, undo with /context-checkpoint:audit undo) and tell you; remind = only show one line; off = never.",
+      "default": "auto"
+    },
+    "audit_window_days": {
+      "type": "number",
+      "title": "Audit window (days)",
+      "description": "An item counts as unused if it was not used in this many days. Longer = fewer wrong guesses. Claude Code keeps transcripts for cleanupPeriodDays (30 by default), so more than that only helps if you raised it.",
+      "default": 30,
+      "min": 7,
+      "max": 365
+    },
+    "audit_every_days": {
+      "type": "number",
+      "title": "Audit interval (days)",
+      "description": "Run the startup audit at most this often per project. 0 = never.",
+      "default": 7,
+      "min": 0,
+      "max": 365
+    },
+    "color": {
+      "type": "string",
+      "title": "Colored messages",
+      "description": "on = colors and icons in the plugin's messages; off = plain text (also when the NO_COLOR env var is set).",
+      "default": "on"
     }
   }
 }
