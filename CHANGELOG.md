@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.1 (unreleased)
+## 0.3.1 (2026-12-11)
 - **Folder layout `.checkpoint/`, default for new projects.** `STATE.md` is the only file read at resume (rewritten whole, under ~60 lines); `decisions.md` (append one line per decision) and `notes.md` (long-lived facts) are read on demand; `archive/` never. Projects that already have a `HANDOFF.md` and no `.checkpoint/` keep the single file. `handoff_path` default is now empty (auto); a path ending in `/` selects a folder. Reasons and sources: `docs/handoff-format-research.md`.
 - **0-token auto snapshot at `/clear` and exit** (`SessionEnd` hook): last requests, files edited, last commands, git state, and Claude's last message, from the transcript, with likely secrets redacted. Folder layout: `.checkpoint/auto-snapshot.md` (overwritten); single file: a marked `Auto snapshot` section (replaced, never appended). Only where a checkpoint already exists. New option `snapshot_on_clear` (`on` | `off`).
 - After `/clear`, the pointer names `auto-snapshot.md` only when it is newer than `STATE.md`, and the other files by name only. After `/compact`, the whole `STATE.md` is injected (capped at 4,000 characters).
