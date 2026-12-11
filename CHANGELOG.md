@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.2.1 (2026-12-11)
 - Verified the documented install path end to end: `marketplace add Yv4cs/context-checkpoint` + `install` in a clean config directory; the installed copy passes `validate --strict`, fires once at 130k tokens with no options set, and its PreCompact output is correct.
 - README: a shell install does not prompt for the options; the defaults apply.
+- Skill: new "Final message format" section. The recommendation (`/clear`, `/compact <focus>`, or keep going) comes first, on one line with its reason. Then the handoff path, what to type next, and caveats last. No "either ... or" choices. The goal is to fix the 2 misses on the LLM-judged `advice` grader in eval run 2. Not re-measured yet.
 
 ## 0.2.0 (2026-12-11)
 - `PostToolBatch` replaces `PostToolUse`: one hook process per batch of tool calls instead of one per tool.

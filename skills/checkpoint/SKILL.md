@@ -11,7 +11,7 @@ Claude cannot run `/clear` or `/compact` itself. This skill saves what a fresh s
 
 1. **Reach a safe stopping point.** Finish only the current small step. Never leave a half-edited file. Don't start a new big step. If a background job is still running, note its ID and what it produces.
 2. **Write the handoff file.** Use the path given in the checkpoint message; otherwise `HANDOFF.md` at the project root. **Rewrite, don't append.** Keep it under ~80 lines: the smallest set of facts a fresh session needs. Use the template below.
-3. **Advise the user** with the table below: one recommendation, one-line reason.
+3. **Advise the user** in the final message, using the format and table below: one recommendation, one-line reason.
 4. **Stop.** Continue the task only if the user says so.
 
 ## Handoff template
@@ -50,4 +50,19 @@ If the project keeps other progress files (roadmap checkboxes, changelog, experi
 | The user is stepping away longer than the prompt-cache lifetime (~5 min on API keys, ~1 h on subscriptions) | **`/clear`.** An expired cache makes the next message and any `/compact` expensive. |
 | Two corrections in a row have failed | **`/clear`** and restart with a better prompt built from the handoff. |
 
-End with a short message, for example: "Updated HANDOFF.md. Suggest: `/clear` now, because the feature is done and tested. After clearing, type: `read HANDOFF.md and continue`."
+## Final message format
+
+The user reads the first line and acts on it. Keep the whole message under ~6 lines, in this order:
+
+1. **Recommendation line first:** exactly one of `/clear` now, `/compact <focus>`, or keep going, plus a reason that fits on the same line. Never offer a choice ("either ... or ..."); "keep going, then `/clear` when done" counts as one recommendation.
+2. Where the handoff was saved (one line).
+3. What to type after clearing, if you recommended `/clear` or `/compact`.
+4. Caveats last, one line each, only if they change the decision (e.g. "Tests were not run, so the handoff marks them unverified").
+
+Never say or imply that you ran `/clear` or `/compact`: only the user can.
+
+Example:
+
+> Suggest: **`/clear` now**, because the refactor is done and the tests pass.
+> Handoff saved to `HANDOFF.md`.
+> After clearing, type: `read HANDOFF.md and continue`.
