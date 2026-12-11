@@ -71,6 +71,35 @@ The checkpoint fires **once**. It re-arms only after the context drops below 60%
 
 **Auto-compact window** (used for the percentage in the notice and by `threshold_percent`): `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, then `autoCompactWindow` / `modelSettings.<model>.autoCompactWindow` in your settings files, then 200k for older 200k-window models or `CLAUDE_CODE_DISABLE_1M_CONTEXT`, otherwise 400k. It is a best guess; the absolute `threshold_tokens` default does not depend on it.
 
+## Optional: status line
+
+If you have no status line yet, `scripts/statusline.mjs` shows the context size against the checkpoint threshold on every turn:
+
+```
+ctx 87k / 120k · 22% of auto-compact
+```
+
+Green below 60% of the threshold, yellow up to it, red with `checkpoint due` past it. It reads the official status-line JSON (`context_window.total_input_tokens` and `used_percentage`), not the transcript. It shows `ctx –` before the first response and right after `/compact`, when Claude Code reports no size.
+
+The plugin does not install it: plugins cannot set `statusLine`, and the plugin's install folder changes on every update. Copy the file to a stable path instead:
+
+```bash
+curl -fsSL -o ~/.claude/context-statusline.mjs \
+  https://raw.githubusercontent.com/Yv4cs/context-checkpoint/context-checkpoint--v0.2.2/scripts/statusline.mjs
+```
+
+Then add to `~/.claude/settings.json`:
+
+```json
+{
+  "statusLine": { "type": "command", "command": "node ~/.claude/context-statusline.mjs" }
+}
+```
+
+- **Windows:** the command runs in Git Bash if it is installed, otherwise in PowerShell, which does not expand `~`. Use the full path with forward slashes, quoted if it has a space: `"command": "node \"C:/Users/Your Name/.claude/context-statusline.mjs\""`.
+- **Match your plugin settings:** add `--threshold 150000` if you changed `threshold_tokens`, or `--percent 30` if you use `threshold_percent`. The script cannot read plugin options. `--no-color` (or the `NO_COLOR` env var) prints plain text.
+- **Already have a status line?** Keep it. The plugin works without this script. Or pipe the same stdin to the script from your own: `echo "$input" | node ~/.claude/context-statusline.mjs`.
+
 ## What the handoff contains
 
 The skill rewrites (does not append to) the handoff file, under ~80 lines:
@@ -98,7 +127,7 @@ A small eval suite (`evals/`) compares runs with and without the plugin on Haiku
 
 | | This plugin | Status-line HUDs (claude-hud, ccstatusline) | Manual handoff skills | Auto-handoff mods |
 |---|---|---|---|---|
-| Shows context size | in a one-time notice | always | no | yes |
+| Shows context size | in a one-time notice (always, with the optional status line) | always | no | yes |
 | Prompts you to act | yes, early | no | no | acts for you |
 | Handoff written to | your repo | none | temp dir / varies | Claude's state dir |
 | Who clears | you | you | you | the mod |
@@ -114,7 +143,7 @@ claude plugin validate --strict .    # manifest, hooks, skill checks
 claude --plugin-dir .                # try it in a session without installing
 ```
 
-Layout: `.claude-plugin/` (manifest + marketplace), `hooks/hooks.json`, `scripts/checkpoint.mjs` (the hook), `skills/checkpoint/SKILL.md`, `tests/`, `evals/`. Design notes and sources: [`docs/packaging-research.md`](docs/packaging-research.md).
+Layout: `.claude-plugin/` (manifest + marketplace), `hooks/hooks.json`, `scripts/checkpoint.mjs` (the hook), `scripts/statusline.mjs` (optional status line), `skills/checkpoint/SKILL.md`, `tests/`, `evals/`. Design notes and sources: [`docs/packaging-research.md`](docs/packaging-research.md).
 
 ## License
 

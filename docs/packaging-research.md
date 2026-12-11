@@ -220,7 +220,7 @@ If we can't show (e) with numbers, contributing to an existing project may be th
 
 ### P2: later or optional
 1. **Mod variant** using `$.session.usage()` (exact tokens, window, and percent), an AbovePrompt line instead of `systemMessage`, and an *opt-in* button for `$.session.compact({instructions})`. No external runtime. Source: mods/api.md, claude-code.d.ts, token-weather.
-2. Optional status line snippet for users without a HUD, documented, not installed automatically. Source: statusline.md.
+2. Optional status line snippet for users without a HUD, documented, not installed automatically. Source: statusline.md. **Done in v0.2.2** (`scripts/statusline.mjs`). Re-checked docs on 2026-12-11: still no plugin way to set `statusLine`; `${CLAUDE_PLUGIN_ROOT}` changes per version, so users copy the script to a stable path.
 3. Submit to Anthropic's directory once evals show a positive Δ. Source: publish.md.
 4. Use PostCompact `compact_summary` to compare against the HANDOFF (a quality metric for the README). Source: hooks.md.
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2 (2026-12-11)
+- New optional status line, `scripts/statusline.mjs`: `ctx 87k / 120k · 22% of auto-compact`. Green, yellow from 60% of the threshold, red with `checkpoint due` past it. Reads the documented status-line JSON (`total_input_tokens`, `used_percentage`), with `--threshold`, `--percent`, and `--no-color` options. Not installed by the plugin (plugins cannot set `statusLine`, and the install path changes per version): the README shows how to copy it to a stable path.
+- 11 new unit tests (31 in total). The hook and the skill are unchanged.
+
 ## 0.2.1 (2026-12-11)
 - Verified the documented install path end to end: `marketplace add Yv4cs/context-checkpoint` + `install` in a clean config directory; the installed copy passes `validate --strict`, fires once at 130k tokens with no options set, and its PreCompact output is correct.
 - README: a shell install does not prompt for the options; the defaults apply.
