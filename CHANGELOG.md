@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.2.0 (unreleased)
+## Unreleased
+- Verified the documented install path end to end: `marketplace add Yv4cs/context-checkpoint` + `install` in a clean config directory; the installed copy passes `validate --strict`, fires once at 130k tokens with no options set, and its PreCompact output is correct.
+- README: a shell install does not prompt for the options; the defaults apply.
+
+## 0.2.0 (2026-12-11)
 - `PostToolBatch` replaces `PostToolUse`: one hook process per batch of tool calls instead of one per tool.
 - New `PreCompact` hook: instructions that make compaction summaries keep goal, decisions, failed approaches, next steps, open questions, and paths/IDs.
 - After `/compact`, the handoff's `## Current task` section is injected (max 4,000 chars). After `/clear`, still a pointer only.
@@ -8,7 +12,7 @@
 - `.gitattributes` forces LF line endings.
 - 20 unit tests; live smoke tests on Windows for PostToolBatch, PreCompact, and SessionStart(compact).
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-11)
 - First plugin release, built from a personal settings hook.
 - Hook rewritten in dependency-free Node (exec form: no shell, same command on every OS).
 - Skips hook events from subagents, so the one-time checkpoint always reaches the main thread.

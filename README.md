@@ -59,7 +59,7 @@ All of this happens only in projects that have the handoff file, except the comp
 
 ## Settings
 
-Claude Code asks for these on install. Change them later in `/config` or with `claude plugin configure context-checkpoint`.
+Installing from the `/plugin` menu asks for these. `claude plugin install` from a shell does not ask; the defaults below apply until you change them in `/config`, with `/plugin configure context-checkpoint@context-checkpoint`, or at install time with `--config threshold_tokens=150000`.
 
 | Option | Default | Meaning |
 |---|---|---|
