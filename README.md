@@ -84,7 +84,7 @@ It never writes secrets into the file. Commit it or add it to `.gitignore`; your
 
 ## Evidence
 
-A small eval suite (`evals/`) compares runs with and without the plugin on Haiku 5.5. With the plugin, 6/6 runs passed; without it, 2/6 (the must-not-trigger case passes either way). Only 2 runs per arm: details and caveats in [`evals/RESULTS.md`](evals/RESULTS.md).
+A small eval suite (`evals/`) compares runs with and without the plugin on Haiku 5.5. Latest run, 5 runs per arm: overall score **0.98 with the plugin**, mean Δ **+0.35** over no plugin; 13 of 15 runs passed every grader with the plugin vs 7 of 15 without (the must-not-trigger case passes either way). The 2 misses were the LLM-judged advice line. One model only: details and caveats in [`evals/RESULTS.md`](evals/RESULTS.md).
 
 ## Limits (read before installing)
 
